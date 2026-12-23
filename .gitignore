@@ -1,0 +1,12 @@
+__pycache__/
+.pytest_cache/
+*.pt
+*.npy
+*.npz
+*.obj
+results/
+demo_data/
+demo_packed/
+demo_clean/
+packed/
+clean/
