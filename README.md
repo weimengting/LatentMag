@@ -12,8 +12,6 @@ jitter are synthetic, and none of these people were seen in training. Reproduce 
 IEEE Transactions on Affective Computing, 2026. This repository addresses the same problem with a **different, newer method**. It is
 not the implementation of the paper and does not reproduce its numbers. If you use it, please [cite the paper](#citation).
 
-[中文说明](#中文说明)
-
 ## Why
 
 Micro-expressions move the skin by a millimetre or two. In registered 3D scans, the error of the registration is often
@@ -113,24 +111,6 @@ participants, without permission.
   doi     = {10.1109/TAFFC.2025.3640826}
 }
 ```
-
-## 中文说明
-
-**放大 3D 人脸序列中的微小动作，而不放大扫描抖动。**
-
-相关论文：[LatentMag](https://ieeexplore.ieee.org/abstract/document/11278708)（IEEE TAFFC 2026）。本仓库针对同一问题，但使用的是另一种新方法，
-不是论文的实现，也不复现论文中的数字。使用时请[引用论文](#citation)。
-
-微表情的幅度只有一两毫米，和 3D 网格配准的误差差不多大，直接用两帧相减再放大，抖动也会一起放大。
-表情动作随时间连续变化，配准抖动则每帧都不同。因此本方法读入整段序列，先分离出动作，再放大。
-
-训练不需要表情标注：把真实序列的帧打乱顺序（动作被破坏，抖动保留），加入随机生成的已知动作，让网络学习还原。
-
-- 没有数据集也能体验：`bash run_demo.sh`，2 核 CPU 约 25 分钟。上方动图就是这样生成的，人脸和抖动都是合成的。
-- 用自己的数据：按 `受试者/序列/*.obj` 存放，依次运行上面 Quick start 里的命令。
-- 4DME 上，注入约 1.6 mm 的已知动作时，误差为 0.29（最好的滤波为 1.05，1 相当于什么都没还原）。
-- **局限：** 约三分之二的真实序列没有检出高于抖动的动作，这些结果不可信；检出的动作不一定是表情（例如眨眼）；
-  是否有助于表情识别还没有验证。
 
 ## License
 
