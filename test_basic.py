@@ -1,5 +1,5 @@
 import numpy as np, torch
-from clean import align, fit
+from clean import align, fit, jitter_only
 from core import FaceMap, MotionNet, UNIT, auto_mask, clean_motion, random_motion, read_obj, write_obj
 from make_demo import Face, MOTIONS, sequence
 
@@ -16,6 +16,14 @@ def test_similarity_fit_and_robust_alignment():
     assert np.allclose(s * V @ Q + t, Y)
     moved = V + .05 * face.motion(V, "smile")                  # a local motion must not drive the pose
     assert np.linalg.norm(align(moved, V) - moved, axis=1).max() < .004
+
+
+def test_jitter_only_removes_smooth_motion_and_keeps_jitter_size():
+    rng = np.random.default_rng(0)
+    J = rng.normal(size=(18, 4000, 3)) * .01
+    ramp = np.linspace(0, 1, 18)[:, None, None] ** 2 * .3
+    assert abs(jitter_only(J, 1.5).std() / .01 - 1) < .02
+    assert jitter_only(J + ramp, 1.5).std() < .013
 
 
 def test_face_map_round_trip():

@@ -26,15 +26,19 @@ def main():
     p = argparse.ArgumentParser()
     p.add_argument("root"); p.add_argument("out")
     p.add_argument("--workers", type=int, default=min(8, os.cpu_count()))
+    p.add_argument("--head", type=int, default=10 ** 9, help="long sequences: keep the first HEAD frames ...")
+    p.add_argument("--step", type=int, default=1, help="... and then only every STEP-th frame")
     p.add_argument("--limit", type=int, help="only the first LIMIT sequences, for a quick trial")
     a = p.parse_args()
     root, out = Path(a.root), Path(a.out)
-    seqs = []
+    seqs, times = [], []
     for s in sorted(d for d in root.iterdir() if d.is_dir()):
         for q in sorted(d for d in s.iterdir() if d.is_dir()):
             fs = sorted(q.glob("*.obj"))
             if fs:
-                seqs.append((re.sub(r"_\d+$", "", s.name), q.name, fs))
+                who, when = re.sub(r"_\d+$", "", s.name), [t for t in range(len(fs)) if t < a.head or (t - a.head) % a.step == 0]
+                name = q.name if q.name.startswith(who + "_") else who + "_" + q.name
+                seqs.append((who, name, [fs[t] for t in when])); times.append(when)
     seqs = seqs[:a.limit]
     if not seqs:
         raise SystemExit(f"no <subject>/<sequence>/*.obj under {root}")
@@ -70,8 +74,9 @@ def main():
     mean = (mean - center) / scale
     mask = auto_mask(mean)
     index, i, badset = [], 0, set(bad)
-    for s, q, fs in seqs:
-        index.append(dict(subject=s, name=q, frames=[i + j for j in range(len(fs)) if i + j not in badset]))
+    for (s, q, fs), when in zip(seqs, times):
+        index.append(dict(subject=s, name=q, frames=[i + j for j in range(len(fs)) if i + j not in badset],
+                          time=[t for j, t in enumerate(when) if i + j not in badset]))
         i += len(fs)
     # head pose left over between frames of a sequence would be magnified like an expression
     drift, motion = [], []

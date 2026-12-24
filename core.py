@@ -69,14 +69,51 @@ class FaceMap:
 
 
 # ---------------------------------------------------------------- random training motions
-def random_motion(fm, B, T, centers=None, p_zero=.15):
+def rise_and_fall(T, dev, p_ramp=0.):
+    """Random time course in [0,1]; with probability p_ramp it only rises (the clip ends before the peak is over)."""
+    U = lambda a, b: a + (b - a) * torch.rand((), device=dev).item()
+    s = lambda x: x.clamp(0, 1) ** 2 * (3 - 2 * x.clamp(0, 1))
+    t = torch.arange(T, device=dev).float() / (T - 1)
+    if p_ramp and U(0, 1) < p_ramp:
+        t0 = U(-.2, .6)
+        return s((t - t0) / U(.4, 1.6))
+    t0 = U(-.15, .5); tp = t0 + U(.15, .6); th = tp + U(0, .2); t1 = th + U(.15, .7)
+    return s((t - t0) / (tp - t0)) * (1 - s((t - th) / (t1 - th)))
+
+
+def expression_motion(fm, fields, B, T, p_zero=.1, p_ramp=.5):
+    """[B,T,3,R,R] motions built from real expression displacements [n,3,R,R] of the TRAINING people: random
+    size, mirrored, two mixed, or only a part of the face, so that single expressions cannot be memorised."""
+    dev = fm.dev; U = lambda a, b: a + (b - a) * torch.rand((), device=dev).item()
+    out = torch.zeros(B, T, 3, fm.R, fm.R, device=dev)
+    inside = torch.nonzero((fm.core > .5).flatten()).squeeze(1); P = fm.xyz.reshape(3, -1)
+    def pick():
+        f = fields[torch.randint(len(fields), (), device=dev)].float()
+        if U(0, 1) < .5:
+            f = f.flip(-1) * torch.tensor([-1., 1, 1], device=dev).view(3, 1, 1)
+        if U(0, 1) < .5:
+            c = P[:, inside[torch.randint(len(inside), (1,), device=dev)]]; r = U(.2, .7)
+            f = f * torch.exp(-.5 * ((P - c) ** 2).sum(0) / r ** 2).view(1, fm.R, fm.R)
+        return f * fm.valid
+    for b in range(B):
+        if U(0, 1) < p_zero:
+            continue
+        f = pick(); f = f / f.norm(dim=0).max().clamp_min(1e-6)
+        m = rise_and_fall(T, dev, p_ramp)[:, None, None, None] * f
+        if U(0, 1) < .3:
+            g = pick(); g = g / g.norm(dim=0).max().clamp_min(1e-6)
+            m = m + U(.2, 1) * rise_and_fall(T, dev, p_ramp)[:, None, None, None] * g
+        out[b] = m * float(np.exp(U(np.log(.01), np.log(.15))))
+    return out
+
+
+def random_motion(fm, B, T, centers=None, p_zero=.15, p_ramp=0.):
     """[B,T,3,R,R] smooth local motions: bumps that translate, contract or shear, often symmetric,
     sometimes cut by a sharp edge (lips, eyelids), rising and falling over time. 15% are zero."""
     dev, P, Nn = fm.dev, fm.xyz.reshape(3, -1), fm.nrm.reshape(3, -1)
     inside = torch.nonzero((fm.core > .5 if centers is None else centers).flatten()).squeeze(1)
     out = torch.zeros(B, T, 3, P.shape[1], device=dev)
     U = lambda a, b: a + (b - a) * torch.rand((), device=dev).item()
-    t = torch.arange(T, device=dev).float() / (T - 1)
     for b in range(B):
         if U(0, 1) < p_zero:
             continue
@@ -101,9 +138,7 @@ def random_motion(fm, B, T, centers=None, p_zero=.15):
                 f = f + bump(S) * U(.5, 1.)
             f = f / (f.norm(dim=0).max() + 1e-9)
             if shared is None or U(0, 1) < .3:
-                t0 = U(-.15, .5); tp = t0 + U(.15, .6); th = tp + U(0, .2); t1 = th + U(.15, .7)
-                s = lambda x: x.clamp(0, 1) ** 2 * (3 - 2 * x.clamp(0, 1))
-                shared = s((t - t0) / (tp - t0)) * (1 - s((t - th) / (t1 - th)))
+                shared = rise_and_fall(T, dev, p_ramp)
             out[b] += shared[:, None, None] * f * float(np.exp(U(np.log(.008), np.log(.08))))
     return out.view(B, T, 3, fm.R, fm.R)
 

@@ -7,7 +7,7 @@ B) Real motion, no truth: (1) can the method tell real frame order from shuffled
 import argparse, json, os
 import numpy as np, torch
 from multiprocessing import Pool
-from clean import align
+from clean import align, jitter_only
 from core import load_seqs, load_net, clean_motion, split
 
 ACTIONS = ["inner brow raise", "brow raise", "brow lower", "cheek raise", "nose wrinkle", "smile", "one-sided smile", "lip corner down", "jaw drop", "lip press"]
@@ -41,9 +41,12 @@ def profile(T, rng):
 
 
 def make(job):
-    root, frames, act, amp, seed = job
+    root, frames, act, amp, seed, detrend = job
     rng = np.random.default_rng(seed)
-    A = np.asarray(np.load(root + "/frames.npy", mmap_mode="r")[frames], np.float64)[rng.permutation(len(frames))]
+    A = np.asarray(np.load(root + "/frames.npy", mmap_mode="r")[frames], np.float64)
+    if detrend:
+        A = A.mean(0) + jitter_only(A, detrend)
+    A = A[rng.permutation(len(frames))]
     p = profile(len(A), rng)
     A = A + p[:, None, None] * act * amp
     ref = np.median(A, 0)
@@ -65,6 +68,8 @@ if __name__ == "__main__":
     pa.add_argument("data"); pa.add_argument("--net", default="results/motion.pt"); pa.add_argument("--test", help="override the held-out subjects")
     pa.add_argument("--amps", type=float, nargs="+", default=[.02, .04, .08])
     pa.add_argument("--shuffles", type=int, default=39); pa.add_argument("--fig", default="results/evaluation.png")
+    pa.add_argument("--detrend", type=float, default=0, help="as in train.py: use only the jitter of the sequences in test A")
+    pa.add_argument("--json", help="write the per-sequence numbers of test A and B")
     pa.add_argument("--workers", type=int, default=min(10, os.cpu_count()))
     a = pa.parse_args()
     dev = "cuda" if torch.cuda.is_available() else "cpu"
@@ -97,9 +102,9 @@ if __name__ == "__main__":
 
     # ---------------------------------------------------------------- A
     print(f"A) {len(held)} held-out sequences, known motion. err = |estimate - truth| / |truth| in the face region (0 perfect, 1 = output nothing)")
-    demo = []
+    demo, rec = [], []
     for amp in a.amps:
-        jobs = [(a.data, s["frames"], action(mean, ACTIONS[i % len(ACTIONS)]), amp, i) for i, s in enumerate(held)]
+        jobs = [(a.data, s["frames"], action(mean, ACTIONS[i % len(ACTIONS)]), amp, i, a.detrend) for i, s in enumerate(held)]
         R, per = {}, {}
         with Pool(a.workers) as pool:
             for i, (X, k, M) in enumerate(pool.imap(make, jobs)):
@@ -109,6 +114,7 @@ if __name__ == "__main__":
                     d, m = D[ins], M[ins]
                     e = ((d - m).norm() / m.norm()).item()
                     R.setdefault(n, []).append((e, ((d * m).sum() / (m * m).sum()).item(), ((d * m).sum() / d.norm().clamp_min(1e-9) / m.norm()).item(), D[~ins].norm(dim=1).mean().item()))
+                    rec.append(dict(amp=amp, seq=held[i]["name"], subject=held[i]["subject"], action=ACTIONS[i % len(ACTIONS)], method=n, err=e, gain=R[n][-1][1], corr=R[n][-1][2]))
                     if n == "new":
                         per.setdefault(ACTIONS[i % len(ACTIONS)], []).append(e)
                 if amp == a.amps[len(a.amps) // 2] and i in (1, 2, 5, 8):
@@ -132,7 +138,9 @@ if __name__ == "__main__":
         for n, f in est.items():
             stat = lambda Z: f(Z)[:, ins].norm(dim=-1).mean(1).max().item()
             t = stat(X)
-            hit[n] += np.sum([stat(X[torch.as_tensor(rng.permutation(len(X)), device=dev)]) >= t for _ in range(a.shuffles)]) < .05 * (a.shuffles + 1)
+            c_ = int(np.sum([stat(X[torch.as_tensor(rng.permutation(len(X)), device=dev)]) >= t for _ in range(a.shuffles)]))
+            hit[n] += c_ < .05 * (a.shuffles + 1)
+            rec.append(dict(test="order", seq=s["name"], subject=s["subject"], method=n, p=(c_ + 1) / (a.shuffles + 1), size=t))
             if n == "new":
                 size.append((t, s["name"]))
             if len(X) >= 14:
@@ -146,6 +154,8 @@ if __name__ == "__main__":
     for n in est:
         print(f"  {n:14s} detects real order (p<=0.05) in {hit[n]}/{len(held)} sequences (chance {len(held)*.05:.0f});  "
               f"half-split agreement: real {np.mean(rel[n][0]):.2f}, shuffled {np.mean(rel[n][1]):.2f}")
+    if a.json:
+        json.dump(rec, open(a.json, "w"))
     size.sort(reverse=True)
     print("  largest recovered motions:", [(n, round(t, 4)) for t, n in size[:6]])
 

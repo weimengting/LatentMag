@@ -1,7 +1,8 @@
 """python train.py clean --out results/motion.pt        (input: the unsmoothed output of clean.py)"""
 import argparse, copy, os, time
 import numpy as np, torch
-from core import FaceMap, MotionNet, random_motion, load_seqs, split, UNIT
+from clean import jitter_only
+from core import FaceMap, MotionNet, random_motion, expression_motion, load_seqs, split, UNIT
 
 p = argparse.ArgumentParser()
 p.add_argument("data"); p.add_argument("--out", default="results/motion.pt")
@@ -9,6 +10,10 @@ p.add_argument("--test", help="held-out subjects, e.g. S08,S09; none = train on 
 p.add_argument("--steps", type=int, default=12000); p.add_argument("--batch", type=int, default=8)
 p.add_argument("--lr", type=float, default=4e-4); p.add_argument("--R", type=int, default=96)
 p.add_argument("--ch", type=int, nargs="+", default=[32, 64, 128, 192])
+p.add_argument("--detrend", type=float, default=0, help="remove smooth motion from the jitter examples (sigma in frames, e.g. 1.5); for strong expressions")
+p.add_argument("--motions", help="expression displacements from make_fields.py; only those of non-held-out people are used")
+p.add_argument("--skip_expr", default="", help="comma separated expressions to leave out of --motions")
+p.add_argument("--p_real", type=float, default=.7, help="share of batches that use --motions")
 p.add_argument("--init", help="continue from this checkpoint")
 a = p.parse_args()
 torch.manual_seed(0); rng = np.random.default_rng(0)
@@ -22,10 +27,19 @@ bank = []
 for s in S:
     if s["subject"] in held:
         continue
-    r = fm.img(np.asarray(A[s["frames"]]) - np.asarray(A[s["frames"]]).mean(0))
-    bank.append((r * (len(r) / (len(r) - 1)) ** .5).half())
+    r = np.asarray(A[s["frames"]], np.float64)
+    r = jitter_only(r, a.detrend) if a.detrend else (r - r.mean(0)) * (len(r) / (len(r) - 1)) ** .5
+    bank.append(fm.img(r).half())
 print(f"{len(bank)} jitter sequences, rms per frame {np.sqrt(np.mean([(b.float()[:, :, fm.valid] ** 2).sum(1).mean().item() for b in bank])):.4f}, "
       f"round trip error of the mean face {(fm.vtx(fm.xyz[None])[0].cpu().numpy() - mean).__abs__().mean():.5f}", flush=True)
+
+fields = None
+if a.motions:
+    z = np.load(a.motions)
+    ok = ~np.isin(z["subject"], held) & ~np.isin(z["expr"], a.skip_expr.split(","))
+    fields = torch.cat([fm.img(z["field"][q].astype(np.float32)) for q in np.array_split(np.flatnonzero(ok), 1 + ok.sum() // 32)]).half()
+    print(f"{len(fields)} real displacement fields of {len(set(z['subject'][ok]))} training people, {len(set(z['expr'][ok]))} expressions", flush=True)
+ramp = .4 if a.motions else 0.
 
 
 def jitter(B, T):
@@ -55,7 +69,7 @@ Lmax = max(len(b) for b in bank)
 t0, log = time.time(), []
 for it in range(a.steps):
     T = int(rng.integers(8, min(Lmax, 25)))
-    M = random_motion(fm, a.batch, T)
+    M = expression_motion(fm, fields, a.batch, T) if fields is not None and rng.random() < a.p_real else random_motion(fm, a.batch, T, p_ramp=ramp)
     M = M * fm.valid
     rim = random_motion(fm, a.batch, T, (fm.core < .5) & fm.valid, p_zero=.4) * (fm.valid.float() - fm.core)
     x = M + jitter(a.batch, T) + rim                  # slow drift at the rim is a nuisance, not a target

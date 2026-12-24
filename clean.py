@@ -33,6 +33,17 @@ def align(X, Y, trim=.6, it=4):
     return Z
 
 
+def jitter_only(A, sigma):
+    """Remove everything that changes smoothly over time (local linear fit, Gaussian weights) and rescale so
+    that frame-to-frame independent jitter keeps its size. Needed when sequences contain strong real motion."""
+    T = len(A); t = np.arange(T, dtype=float); H = np.zeros((T, T))
+    for i in range(T):
+        w = np.exp(-.5 * ((t - i) / sigma) ** 2); B = np.stack([np.ones(T), t - i], 1)
+        H[i] = np.linalg.solve(B.T @ (w[:, None] * B), B.T * w)[0]
+    Q = np.eye(T) - H
+    return np.tensordot(Q / np.sqrt((Q ** 2).sum(1, keepdims=True)), A, 1)
+
+
 def lag_curve(A, t, lags=(1, 2, 3, 5, 8)):
     out = []
     for k in lags:
@@ -55,6 +66,10 @@ def one(job):
         Z = np.stack([align(x, ref) for x in A])
         res = norm(Z - ref).mean(1)
         ok = res <= max(a.k * np.median(res), a.floor)
+        if a.keep_motion:                                    # far from the median but close to a neighbour = motion
+            step = norm(np.diff(Z, axis=0)).mean(1)
+            near = np.minimum(np.r_[np.inf, step], np.r_[step, np.inf])
+            ok |= near <= max(a.k * np.median(near), a.floor)
         ref = np.median(Z[ok], 0)
     t = np.flatnonzero(ok)
     Z = Z[ok]
@@ -72,6 +87,7 @@ if __name__ == "__main__":
     p.add_argument("--floor", type=float, default=.02, help="...but never below this residual (half face height = 1)")
     p.add_argument("--max_res", type=float, default=.05, help="drop sequences whose median residual is above this")
     p.add_argument("--min_frames", type=int, default=8)
+    p.add_argument("--keep_motion", action="store_true", help="for strong expressions: a frame is bad only if it also differs from both neighbours")
     p.add_argument("--smooth", type=float, default=0, help="Gaussian sigma over time, in frames")
     p.add_argument("--workers", type=int, default=min(12, os.cpu_count()))
     a = p.parse_args()
