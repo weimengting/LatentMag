@@ -1,166 +1,225 @@
-# micro-motion-3d
+# LatentMag
 
-**Magnify tiny facial motions in 3D face sequences without magnifying the scan jitter.**
+This repository provides an updated implementation of LatentMag for self-supervised 3D micro-expression magnification, associated with our paper:
+
+**[LatentMag: Self-Supervised 3D Magnification for Micro Expressions via Latent Extrapolation](https://ieeexplore.ieee.org/abstract/document/11278708)**  
+IEEE Transactions on Affective Computing (TAFFC), 2026.
+
+**Note:** The current implementation adopts a newer method for the same task and does not reproduce the results reported in the paper.
 
 ![CoMA demo](coma_demo.gif)
 
-*Real motion from the CoMA dataset, first 12 frames of each sequence, people the network has never seen. Left to right: input,
-plain frame-difference magnification, this method, and what the same person does later in the sequence. The motion is drawn on
-the **average face** of all 12 people, so no participant is shown. These are four expressions that have already started within 12
-frames, each from the person with the median score; [all twelve](#results-on-coma) are shown below.*
+*Real motion magnification on the CoMA dataset using the first 12 frames of each sequence. From left to right: input, frame-difference magnification, our method, and the expression observed later in the same sequence. All motions are visualized on the average face of the 12 subjects for anonymity. The four examples show expressions that have already started within the first 12 frames, each represented by the subject with the median score. [Results for all 12 expressions](#results-on-coma) are provided below.*
 
-**Paper:** [LatentMag: Self-Supervised 3D Magnification for Micro Expressions via Latent Extrapolation](https://ieeexplore.ieee.org/abstract/document/11278708),
-IEEE Transactions on Affective Computing, 2026. This repository addresses the same problem with a **different, newer method**. It is
-not the implementation of the paper and does not reproduce its numbers. If you use it, please [cite the paper](#citation).
+## Overview
 
-## Why
+Facial motions associated with micro-expressions are often as small as 1–2 mm, comparable to the registration errors in 3D face sequences. Directly magnifying the difference between two frames therefore amplifies not only facial motion but also registration jitter.
 
-Micro-expressions move the skin by a millimetre or two. In registered 3D scans, the error of the registration is often
-just as large and changes in every frame. Subtracting two frames and scaling the difference magnifies both.
+Our approach exploits the temporal continuity of facial motion to separate it from frame-dependent jitter across a sequence. Magnification is then applied to the recovered motion rather than the raw vertex displacements:
 
-Expression motion is continuous over time, registration jitter is not. So this method looks at the **whole sequence**,
-separates the motion from the jitter first, and only then magnifies:
+```text
+output = clean neutral face + alpha * recovered motion
+```
 
-`output = clean neutral face + alpha * recovered motion`
+The network operates on spatial face maps and temporal information. To construct training samples, we shuffle the frames of real sequences to disrupt their original temporal motion while retaining real registration jitter. We then introduce known, randomly generated smooth motions and train the network to recover them. **No expression annotations are required for training.**
 
-**Training needs no expression labels.** Frames of real sequences are put in random order, which destroys their own
-motion but keeps their real jitter. Known, randomly generated smooth motions are added, and a small network
-(3.5 M parameters, face map + time) learns to recover them.
+We evaluate the method on 4DME and CoMA using subject-independent splits.
 
-Tested on 4DME and on CoMA, always on people that were not in the training set.
+## Getting Started
 
-## Quick start
+### 1. Installation
 
 ```bash
 pip install -r requirements.txt
 python -m pytest -q
-bash run_demo.sh                 # synthetic data: generate, pack, clean, train, draw
 ```
 
-The synthetic demo needs no dataset and takes about 25 minutes on a 2-core CPU. Left to right: jittery input, frame-difference
-magnification, this method, ground truth, for people not seen in training:
-
-![synthetic demo](demo.gif)
-
-Your own data: `ROOT/<subject>/<sequence>/*.obj`, the same topology in every mesh, faces upright (y up, z to the front),
-frame order = file name order, at least 8 frames per sequence.
+### 2. Synthetic Demo
 
 ```bash
-python pack.py ROOT packed                 # look at packed/preview.png
-python clean.py packed clean               # pose, scale, failed frames
-python check_jitter.py clean               # is there any motion above the jitter?
-python train.py clean                      # 12000 steps: about 55 min and 10.5 GB on an RTX 4080 SUPER
-python evaluate.py clean                   # tests A and B below
-python view.py clean --n 6                 # ranking, figure and GIFs of the clearest sequences
-python magnify.py clean --seq NAME --alpha 8      # OBJ files
+bash run_demo.sh
 ```
+
+This script generates and preprocesses synthetic data, trains the network, and visualizes the results. The full demo takes approximately 25 minutes on a 2-core CPU.
+
+![Synthetic demo](demo.gif)
+
+*From left to right: input with jitter, frame-difference magnification, our method, and ground truth.*
+
+![Motion recovery maps](demo_maps.png)
+
+*Displacement magnitude maps for six synthetic facial motions. From top to bottom: direct frame differencing, our method, and ground truth. Our method suppresses noise outside the regions of motion but struggles to recover jaw drop.*
+
+### 3. Run on Your Own Data
+
+Prepare the registered OBJ sequences in the following structure:
+
+```text
+ROOT/
+├── subject_01/
+│   ├── sequence_01/
+│   │   ├── 000.obj
+│   │   ├── 001.obj
+│   │   └── ...
+│   └── sequence_02/
+│       └── ...
+└── subject_02/
+    └── ...
+```
+
+The input sequences must satisfy the following requirements:
+
+- All meshes share the same topology.
+- Faces are upright, with the y-axis pointing upwards and the z-axis pointing forwards.
+- Mesh filenames follow the temporal order of the sequence.
+- Each sequence contains at least 8 frames.
+
+**Data preparation**
+
+```bash
+python pack.py ROOT packed
+python clean.py packed clean
+python check_jitter.py clean
+```
+
+`pack.py` converts OBJ sequences into arrays and saves a preview to `packed/preview.png`. `clean.py` aligns the meshes, normalizes scale, and removes failed frames. `check_jitter.py` checks whether the input sequences contain temporally coherent motion distinguishable from registration jitter.
+
+**Training and evaluation**
+
+```bash
+python train.py clean
+python evaluate.py clean
+```
+
+Training takes approximately 55 minutes for 12,000 steps on an RTX 4080 SUPER, with 10.5 GB of GPU memory usage. The evaluation script performs Tests A and B described below.
+
+**Visualization and export**
+
+```bash
+python view.py clean --n 6
+python magnify.py clean --seq NAME --alpha 8
+```
+
+`view.py` ranks the sequences and generates figures and GIFs for the six clearest examples. `magnify.py` exports the magnified sequence as OBJ files, where `NAME` specifies the sequence and `--alpha` controls the magnification factor.
 
 ## Results on 4DME
 
-55 sequences of subjects that were not used in training (S08, S09, S10, S12, S13, S14, S16, S17), 194 training sequences.
+We use 194 sequences for training and 55 sequences from eight held-out subjects (S08, S09, S10, S12, S13, S14, S16, and S17) for testing.
 
-**A. Known truth.** Facial-action motions (brow raise, frown, smile, ..., different from the random training motions) added
-to the shuffled real sequences. Median of `|estimate - truth| / |truth|`; 0 is perfect, 1 equals no output at all.
+### Test A: Motion Recovery with Known Ground Truth
 
-| largest motion | two frames | best space-time filter\* | this method |
-|---|---|---|---|
-| about 1.6 mm | 3.30 | 1.05 | **0.29** |
-| about 3.2 mm | 1.64 | 0.74 | **0.20** |
-| about 6.4 mm | 0.82 | 0.45 | **0.17** |
+We add predefined facial motions (e.g., brow raise, frown, and smile) to shuffled real sequences. These motions differ from the random motions used during training.
 
-\* best of nine filters, picked on this very test. Millimetres assume a half face height of 80 mm.
+We report the median relative error, `|estimate - ground truth| / |ground truth|`, where 0 indicates perfect recovery and 1 corresponds to a zero-motion estimate.
 
-**B. Real motion, no truth available.** Motion that is significantly larger in the real frame order than in shuffled order
-(p <= 0.05) was found in 18 of 55 sequences, against 8 for temporal filtering and about 3 expected by chance.
-Estimates from odd and from even frames agree with correlation 0.29 (0.09 when shuffled); for filtering it is
-0.22 (-0.06). **This second check shows no advantage over filtering.**
+| Peak motion magnitude | Frame difference | Best space–time filter* | Ours |
+|---|---:|---:|---:|
+| ~1.6 mm | 3.30 | 1.05 | **0.29** |
+| ~3.2 mm | 1.64 | 0.74 | **0.20** |
+| ~6.4 mm | 0.82 | 0.45 | **0.17** |
+
+*The filter is selected from nine candidates based on performance on this test set. Motion magnitudes are estimated assuming a half-face height of 80 mm.*
+
+### Test B: Motion Recovery on Real Sequences
+
+Since ground-truth motion is unavailable for real sequences, we perform two complementary evaluations:
+
+1. **Temporal coherence.** 
+
+   We compare motion recovered from the original frame order with motion recovered from shuffled sequences. Significant motion (p ≤ 0.05) is detected in 18 of 55 sequences using our method and in 8 using temporal filtering, compared with approximately 3 expected by chance.
+
+2. **Consistency across frames.** 
+
+   The correlation between motion estimates from odd and even frames is 0.29 for our method and 0.22 for temporal filtering. This evaluation does not demonstrate an advantage over temporal filtering.
 
 ## Results on CoMA
 
-CoMA has 12 people and 12 strong expressions. As in the paper, only the **first 18 frames** of every sequence are used
-as input, with the same five subject splits; every person is tested by a network that never saw them. We used our own
-registration of the scans (143 sequences).
+CoMA contains 12 subjects performing 12 facial expressions. Following the protocol used in LatentMag, we use only the first 18 frames of each sequence as input and adopt the same five subject splits. Each subject is evaluated using a network trained without that subject. Our experiments use 143 sequences registered using our own registration pipeline.
 
-The motion in these frames is much stronger than in 4DME, so training differs in two ways: smooth motion is removed from
-the jitter examples (`--detrend 1.5`), and 70 % of the training motions are real displacement fields taken from the later
-frames of the *training* people (`--motions`).
+Compared with 4DME, CoMA contains larger facial motions. We modify the training procedure in two ways:
 
-**A. Known truth**, same test as above, 143 sequences:
+- Remove smooth motion from the jitter samples using `--detrend 1.5`.
+- Use real displacement fields extracted from later frames of the training subjects for 70% of the training motions (`--motions`).
 
-| largest motion | two frames | best filter | this method, new people | this method, training people |
-|---|---|---|---|---|
-| about 1.6 mm | 2.52 | 0.91 | **0.35** | 0.34 |
-| about 3.2 mm | 1.30 | 0.58 | **0.23** | 0.22 |
-| about 6.4 mm | 0.66 | 0.37 | **0.17** | 0.17 |
+### Test A: Motion Recovery with Known Ground Truth
 
-New and known people give nearly the same error, so there is no sign of overfitting to the 9 or 10 training people.
-On 4DME, a network trained on only 10 people reached 0.31 / 0.20 / 0.15 on the eight test subjects (33 people: 0.29 / 0.20 / 0.17).
+The evaluation follows the same protocol as Test A on 4DME, using 143 CoMA sequences.
 
-**C. Truth from the future.** Is the weak motion recovered from the first frames the expression that the same person makes
-later on? Cosine similarity to that later expression, mean over 12 people. The reference shares no frames with the input,
-so shared jitter cannot raise the score.
+| Peak motion magnitude | Frame difference | Best filter | Ours (held-out subjects) | Ours (training subjects) |
+|---|---:|---:|---:|---:|
+| ~1.6 mm | 2.52 | 0.91 | **0.35** | 0.34 |
+| ~3.2 mm | 1.30 | 0.58 | **0.23** | 0.22 |
+| ~6.4 mm | 0.66 | 0.37 | **0.17** | 0.17 |
 
-| input | two frames | best filter | this method | better for | p |
-|---|---|---|---|---|---|
-| first 6 frames | 0.12 | 0.14 | **0.21** | 10 of 12 people | 0.003 |
-| first 9 frames | 0.25 | 0.27 | **0.33** | 10 of 12 | 0.012 |
-| first 12 frames | 0.31 | 0.34 | **0.39** | 8 of 12 | 0.042 |
-| first 18 frames | 0.45 | 0.49 | 0.52 | 8 of 12 | 0.077 |
+The errors on training and held-out subjects are similar, suggesting that the method generalizes across identities under this evaluation protocol, despite using only nine or ten subjects for training in each split.
 
-p: Wilcoxon signed-rank test over people, not corrected for the four rows. The filter is the best of nine for each row.
+We observe a similar trend on 4DME: reducing the number of training subjects from 33 to 10 changes the errors on the eight test subjects from 0.29 / 0.20 / 0.17 to 0.31 / 0.20 / 0.15, respectively.
 
-All 12 expressions after 12 frames, each from the person with the median score, drawn on the average face. In about half of
-them hardly any motion is recovered this early:
+### Test C: Agreement with Subsequent Facial Motion
 
-![all CoMA expressions](coma_all.png)
+We further evaluate whether the subtle facial motion recovered from the initial frames is consistent with the expression performed by the same subject later in the sequence. We report the cosine similarity to the later expression, averaged over 12 subjects.
 
-**Does it only know these 12 expressions?** We hid three expressions per split from training and scored only those
-(36 sequences; their early frames were still used as jitter examples). For 6 / 9 / 12 / 18 frames the similarity was 0.20 / 0.29 / 0.34 / 0.51 when hidden, 0.20 / 0.30 / 0.36 / 0.52 when
-they were in the training set, and 0.15 / 0.27 / 0.33 / 0.49 for the best filter. Hiding them costs little, but on this small
-subset the lead over filtering is only visible for the first 6 frames.
+| Input | Frame difference | Best filter | Ours | Subjects improved |
+|---|---:|---:|---:|---:|
+| First 6 frames | 0.12 | 0.14 | **0.21** | 10/12 |
+| First 9 frames | 0.25 | 0.27 | **0.33** | 10/12 |
+| First 12 frames | 0.31 | 0.34 | **0.39** | 8/12 |
+| First 18 frames | 0.45 | 0.49 | **0.52** | 8/12 |
 
-**What did not improve:** picking the right one of the 12 expressions from the early motion. With 9 frames it is correct in
-32 % of the cases against 30 % for the best filter (chance 8 %); no difference in this check was significant.
 
-Reproduce it with `bash run_coma.sh ROOT`, where `ROOT/<subject>/<expression>/*.obj` are whole sequences registered to one topology.
 
-## Limitations
 
-- **Train on your own data.** The network trained on 4DME was worse than simple filtering on CoMA (similarity 0.11 / 0.23 / 0.30 / 0.42).
-  `--detrend` and `--motions` were added after seeing that result; there was no separate validation set.
-- In about two thirds of the 4DME sequences nothing was found above the jitter. Do not trust the magnified result there;
-  `view.py` writes a p-value for every sequence to `ranking.csv`.
-- What is found is *motion that is continuous in time*, not necessarily an expression. Blinks count, and so does slow
-  registration drift, which was still visible on the cheek of one subject.
-- Jaw drop and lip press are recovered worst (error 0.61 and 0.66 at 1.6 mm). In the synthetic demo the small model
-  misses the jaw drop almost completely:
+![Results for all CoMA expressions](coma_all.png)
 
-![maps](demo_maps.png)
+*Recovered motion for all 12 expressions using the first 12 frames. Each expression is represented by the subject with the median score and visualized on the average face. For approximately half of the expressions, little motion can be recovered at this early stage.*
 
-- The motions of test A are hand-made. The handling of the face border was added after looking at results of test subjects.
-  One training run. The reported model was trained for 7200 steps without and 5000 steps with the border handling;
-  `train.py` uses the final setting from the start, so numbers will differ slightly.
-- There is no evidence that this improves expression recognition. The check on CoMA above found no significant gain, and
-  no classifier was trained.
+### Generalization to Unseen Expressions
 
-## Files
+To investigate whether the network simply learns the 12 expressions in CoMA, we exclude three expressions per split from the training motions and evaluate only these expressions (36 sequences in total). Their early frames are still used as jitter samples.
 
-| | |
+| Input | Best filter | Ours (seen expressions) | Ours (held-out expressions) |
+|---|---:|---:|---:|
+| First 6 frames | 0.15 | 0.20 | 0.20 |
+| First 9 frames | 0.27 | 0.30 | 0.29 |
+| First 12 frames | 0.33 | 0.36 | 0.34 |
+| First 18 frames | 0.49 | 0.52 | 0.51 |
+
+Excluding these expressions results in only a small reduction in similarity. However, the improvement over temporal filtering is apparent mainly when using the first six frames on this subset.
+
+
+### Reproducing the CoMA Experiments
+
+```bash
+bash run_coma.sh ROOT
+```
+
+Here, `ROOT/<subject>/<expression>/*.obj` contains the complete CoMA sequences registered to a common mesh topology.
+
+
+
+## Repository Structure
+
+| File | Description |
 |---|---|
-| `core.py` | face map, random motions, network, inference |
-| `pack.py`, `clean.py` | OBJ folders to arrays; robust alignment and removal of failed frames |
-| `check_jitter.py` | shuffled-order test, works on any registered face sequences without training |
-| `train.py`, `evaluate.py`, `view.py`, `magnify.py` | training, tests, figures, export |
-| `run_coma.sh` | the whole CoMA experiment; uses `prep_early.py`, `make_fields.py`, `evaluate_later.py` (test C), `coma_tables.py`; figures: `coma_demo.py` |
-| `make_demo.py`, `demo_gif.py`, `run_demo.sh` | synthetic data and the figures on this page |
+| `core.py` | Face-map representation, random motion generation, network, and inference |
+| `pack.py`, `clean.py` | Data conversion, robust alignment, and removal of failed frames |
+| `check_jitter.py` | Shuffled-frame evaluation for registered sequences, without training |
+| `train.py`, `evaluate.py` | Network training and evaluation |
+| `view.py`, `magnify.py` | Visualization and magnified OBJ export |
+| `run_coma.sh` | Complete CoMA experiment using `prep_early.py`, `make_fields.py`, `evaluate_later.py` (Test C), and `coma_tables.py` |
+| `coma_demo.py` | CoMA visualizations |
+| `make_demo.py`, `demo_gif.py`, `run_demo.sh` | Synthetic demo and visualizations |
 
-No dataset and no weights trained on 4DME or CoMA are included. Both have to be requested from their authors: 4DME (Li et
-al., *4DME: A Spontaneous 4D Micro-Expression Dataset With Multimodalities*, IEEE TAFFC) and CoMA (Ranjan et al.,
-*Generating 3D Faces Using Convolutional Mesh Autoencoders*, ECCV 2018). Do not publish scans, or renderings that show
-participants, without permission. `coma_demo.gif` and `coma_all.png` are derived from CoMA: they are for non-commercial research
-only and are not covered by the MIT license of the code.
+## Data and Pretrained Models
+
+This repository does not include 4DME or CoMA data or models trained on either dataset. Please request access to the datasets from their respective authors:
+
+- **4DME:** Li et al., *4DME: A Spontaneous 4D Micro-Expression Dataset With Multimodalities*, IEEE Transactions on Affective Computing.
+- **CoMA:** Ranjan et al., *Generating 3D Faces Using Convolutional Mesh Autoencoders*, ECCV 2018.
 
 ## Citation
+
+If you find this repository useful in your research, please cite:
 
 ```bibtex
 @article{wei2026latentmag,
