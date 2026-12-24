@@ -2,11 +2,12 @@
 
 **Magnify tiny facial motions in 3D face sequences without magnifying the scan jitter.**
 
-![demo](demo.gif)
+![CoMA demo](coma_demo.gif)
 
-*Left to right: jittery input, plain frame-difference magnification, this method, ground truth. The faces and the
-jitter are synthetic, and none of these people were seen in training. Reproduce it with `bash run_demo.sh`
-(about 25 minutes on a 2-core CPU, no dataset needed).*
+*Real motion from the CoMA dataset, first 12 frames of each sequence, people the network has never seen. Left to right: input,
+plain frame-difference magnification, this method, and what the same person does later in the sequence. The motion is drawn on
+the **average face** of all 12 people, so no participant is shown. These are four expressions that have already started within 12
+frames, each from the person with the median score; [all twelve](#results-on-coma) are shown below.*
 
 **Paper:** [LatentMag: Self-Supervised 3D Magnification for Micro Expressions via Latent Extrapolation](https://ieeexplore.ieee.org/abstract/document/11278708),
 IEEE Transactions on Affective Computing, 2026. This repository addresses the same problem with a **different, newer method**. It is
@@ -35,6 +36,11 @@ pip install -r requirements.txt
 python -m pytest -q
 bash run_demo.sh                 # synthetic data: generate, pack, clean, train, draw
 ```
+
+The synthetic demo needs no dataset and takes about 25 minutes on a 2-core CPU. Left to right: jittery input, frame-difference
+magnification, this method, ground truth, for people not seen in training:
+
+![synthetic demo](demo.gif)
 
 Your own data: `ROOT/<subject>/<sequence>/*.obj`, the same topology in every mesh, faces upright (y up, z to the front),
 frame order = file name order, at least 8 frames per sequence.
@@ -103,6 +109,11 @@ so shared jitter cannot raise the score.
 
 p: Wilcoxon signed-rank test over people, not corrected for the four rows. The filter is the best of nine for each row.
 
+All 12 expressions after 12 frames, each from the person with the median score, drawn on the average face. In about half of
+them hardly any motion is recovered this early:
+
+![all CoMA expressions](coma_all.png)
+
 **Does it only know these 12 expressions?** We hid three expressions per split from training and scored only those
 (36 sequences; their early frames were still used as jitter examples). For 6 / 9 / 12 / 18 frames the similarity was 0.20 / 0.29 / 0.34 / 0.51 when hidden, 0.20 / 0.30 / 0.36 / 0.52 when
 they were in the training set, and 0.15 / 0.27 / 0.33 / 0.49 for the best filter. Hiding them costs little, but on this small
@@ -140,13 +151,14 @@ Reproduce it with `bash run_coma.sh ROOT`, where `ROOT/<subject>/<expression>/*.
 | `pack.py`, `clean.py` | OBJ folders to arrays; robust alignment and removal of failed frames |
 | `check_jitter.py` | shuffled-order test, works on any registered face sequences without training |
 | `train.py`, `evaluate.py`, `view.py`, `magnify.py` | training, tests, figures, export |
-| `run_coma.sh` | the whole CoMA experiment; uses `prep_early.py`, `make_fields.py`, `evaluate_later.py` (test C), `coma_tables.py` |
+| `run_coma.sh` | the whole CoMA experiment; uses `prep_early.py`, `make_fields.py`, `evaluate_later.py` (test C), `coma_tables.py`; figures: `coma_demo.py` |
 | `make_demo.py`, `demo_gif.py`, `run_demo.sh` | synthetic data and the figures on this page |
 
 No dataset and no weights trained on 4DME or CoMA are included. Both have to be requested from their authors: 4DME (Li et
 al., *4DME: A Spontaneous 4D Micro-Expression Dataset With Multimodalities*, IEEE TAFFC) and CoMA (Ranjan et al.,
 *Generating 3D Faces Using Convolutional Mesh Autoencoders*, ECCV 2018). Do not publish scans, or renderings that show
-participants, without permission.
+participants, without permission. `coma_demo.gif` and `coma_all.png` are derived from CoMA: they are for non-commercial research
+only and are not covered by the MIT license of the code.
 
 ## Citation
 
